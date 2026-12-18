@@ -1,6 +1,6 @@
 # CodePets
 
-> **Fork of [kill4n/codepets](https://github.com/kill4n/codepets)** with: a right-click menu on each sprite (**Dismiss**, **Settings…**), **Dismiss** in the bubble too, dismissed sprites stay away across restarts, a click on the bubble jumps to the session's own Terminal/iTerm2 tab, and silent command hooks (no "hook failed" errors in Claude Code while CodePets is closed). Self-update checks this fork, not upstream.
+> **Fork of [kill4n/codepets](https://github.com/kill4n/codepets)** with: a right-click menu on each sprite (**Dismiss**, **Settings…**), **Dismiss** in the bubble too, dismissed sprites stay away across restarts, a click on the bubble jumps to the session's own Terminal/iTerm2 tab, sprites of sessions idle for over a week hide by themselves (adjustable in Settings) and come back on activity, and silent command hooks (no "hook failed" errors in Claude Code while CodePets is closed). Self-update checks this fork, not upstream.
 
 **A desktop pet for Claude Code.** Every Claude Code session you have open becomes a small animated sprite floating on your desktop, so you can tell at a glance which agent is working, which one is waiting for you, and which one is done, without switching windows.
 

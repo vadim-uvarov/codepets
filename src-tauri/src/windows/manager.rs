@@ -137,11 +137,12 @@ pub fn is_hidden(hidden: &Mutex<HashSet<String>>, v: &AgentView) -> bool {
 }
 
 pub fn apply_changes(app: &AppHandle, changes: &[Change], manifest: Option<&Manifest>,
-                     positions: &Mutex<Positions>, placement: &Mutex<Placement>, hidden: &Mutex<HashSet<String>>) {
+                     positions: &Mutex<Positions>, placement: &Mutex<Placement>, hidden: &Mutex<HashSet<String>>,
+                     idle_hidden: &Mutex<HashSet<String>>) {
     for ch in changes {
         match ch {
             Change::Added(v) | Change::Updated(v) => {
-                if is_hidden(hidden, v) { continue; }
+                if is_hidden(hidden, v) || is_hidden(idle_hidden, v) { continue; }
                 let label = label_for_view(v);
                 if app.get_webview_window(&label).is_some() {
                     let should_move = placement.lock().unwrap().renamed(&label, v);
@@ -153,6 +154,7 @@ pub fn apply_changes(app: &AppHandle, changes: &[Change], manifest: Option<&Mani
             }
             Change::Removed(key) => {
                 hidden.lock().unwrap().remove(key);
+                idle_hidden.lock().unwrap().remove(key);
                 for label in [label_for(key), format!("sprite-sub-{}", key.replace([':', '/', '.'], "_"))] {
                     placement.lock().unwrap().removed(&label);
                     if let Some(w) = app.get_webview_window(&label) { let _ = w.close(); }

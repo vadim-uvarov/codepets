@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 fn default_true() -> bool { true }
 fn default_wander_after() -> u32 { 20 }
 fn default_permission_wait() -> u32 { 60 }
+fn default_hide_idle_after() -> u32 { crate::windows::idle_hide::DEFAULT_HIDE_IDLE_AFTER_HOURS }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -47,6 +48,9 @@ pub struct Config {
     /// The user connected the hooks (set by install/uninstall); lets us notice when another tool wipes them.
     #[serde(default)]
     pub hooks_wanted: bool,
+    /// Hide the sprite of a session idle for longer than this many hours (0 = never); it comes back on activity.
+    #[serde(default = "default_hide_idle_after")]
+    pub hide_idle_after_hours: u32,
     /// Absolute path to the `claude` binary; overrides PATH lookup (GUI apps get a minimal PATH).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_path: Option<String>,
@@ -54,7 +58,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { port: 7433, token: generate_token(), pack: "default".into(), bind_all: false, size: SpriteSize::Normal, permission_wait_secs: 60, show_name: true, wander: true, wander_after_secs: 20, auto_update: true, hooks_wanted: false, claude_path: None }
+        Self { port: 7433, token: generate_token(), pack: "default".into(), bind_all: false, size: SpriteSize::Normal, permission_wait_secs: 60, show_name: true, wander: true, wander_after_secs: 20, auto_update: true, hooks_wanted: false, hide_idle_after_hours: default_hide_idle_after(), claude_path: None }
     }
 }
 
@@ -148,6 +152,7 @@ mod tests {
         assert!(c.show_name, "show_name defaults to on");
         assert_eq!(c.permission_wait_secs, 60);
         assert_eq!(c.wander_after_secs, 20);
+        assert_eq!(c.hide_idle_after_hours, 168, "idle sprites hide after a week unless set otherwise");
         c.size = SpriteSize::Small; c.wander = false; c.save(&p).unwrap();
         assert_eq!(Config::load(&p).size, SpriteSize::Small);
         assert!(!Config::load(&p).wander);

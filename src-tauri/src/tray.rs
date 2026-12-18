@@ -227,7 +227,7 @@ mod tests {
     use super::*;
     fn status(hooks: bool, poll: Option<&str>, server: Option<&str>) -> Status {
         Status { hooks_installed: hooks, poll_error: poll.map(Into::into), server_error: server.map(Into::into), pack_warning: None,
-            hook_url: "u".into(), token: "t".into(), pack: "default".into(), size: SpriteSize::Normal, wander: true, wander_after_secs: 20, show_name: true, permission_wait_secs: 60, version: "0", auto_update: true, update: crate::updater::UpdateState::Idle }
+            hook_url: "u".into(), token: "t".into(), pack: "default".into(), size: SpriteSize::Normal, wander: true, wander_after_secs: 20, show_name: true, permission_wait_secs: 60, hide_idle_after_hours: 168, version: "0", auto_update: true, update: crate::updater::UpdateState::Idle }
     }
     #[test] fn tooltip_shows_first_warning() {
         assert_eq!(tooltip_text(None), "CodePets");

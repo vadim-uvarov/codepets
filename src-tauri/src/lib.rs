@@ -34,6 +34,8 @@ pub struct App {
     pub hidden: Mutex<std::collections::HashSet<String>>,
     /// the same set on disk, so dismissed sprites stay away after a restart
     pub dismissed: Mutex<windows::dismissed::Dismissed>,
+    /// agents whose sprite is hidden because the session has been idle too long; they come back on activity
+    pub idle_hidden: Mutex<std::collections::HashSet<String>>,
     pub wanderers: Mutex<windows::wander::Wanderers>,
     /// permission prompts held for the bubble, and how long to hold them
     pub parked: Arc<collector::hooks_server::Parked>,
@@ -133,7 +135,7 @@ pub fn run() {
                 config: Mutex::new(cfg.clone()), store: Mutex::new(Store::new()),
                 positions: Mutex::new(Positions::load(positions_path())),
                 placement: Mutex::new(Placement::default()),
-                hidden: Mutex::new(dismissed.keys()), dismissed: Mutex::new(dismissed),
+                hidden: Mutex::new(dismissed.keys()), dismissed: Mutex::new(dismissed), idle_hidden: Mutex::new(Default::default()),
                 wanderers: Mutex::new(windows::wander::Wanderers::default()),
                 parked: Arc::new(collector::hooks_server::Parked::default()),
                 permission_wait: Arc::new(Mutex::new(Duration::from_secs(cfg.permission_wait_secs as u64))),
@@ -210,6 +212,7 @@ pub fn run() {
             let mut update_label = updater::tray_label(&update_rx.borrow());
             tauri::async_runtime::spawn(async move {
                 let mut sweep = tokio::time::interval(Duration::from_secs(1));
+                let mut ticks: u64 = 0;
                 loop {
                     tokio::select! {
                         Some(ev) = rx.recv() => {
@@ -220,6 +223,8 @@ pub fn run() {
                             let changes = st.store.lock().unwrap().sweep(Instant::now());
                             mirror(&handle, &st, changes);
                             wander_tick(&handle, &st);
+                            ticks += 1;
+                            if ticks % 30 == 0 { refresh_idle_hidden(&handle, &st); }
                         }
                         Ok(()) = poll_rx.changed() => tray::refresh_warning(&handle, &st),
                         Ok(()) = server_rx.changed() => tray::refresh_warning(&handle, &st),
@@ -237,7 +242,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_manifest, commands::get_pack_url, commands::report_position, commands::list_agents,
             commands::get_status, commands::install_hooks, commands::uninstall_hooks, commands::list_pack_names,
-            commands::set_pack, commands::get_config, commands::set_bubble, commands::set_size, commands::focus_terminal, commands::set_wander, commands::set_show_name, commands::answer_permission, commands::set_permission_wait, commands::hide_agent, commands::open_settings, commands::show_agent, commands::list_hidden, commands::terminate_agent, commands::check_update, commands::install_update, commands::set_auto_update, commands::ui_log
+            commands::set_pack, commands::get_config, commands::set_bubble, commands::set_size, commands::focus_terminal, commands::set_wander, commands::set_show_name, commands::answer_permission, commands::set_permission_wait, commands::hide_agent, commands::open_settings, commands::set_hide_idle_after, commands::show_agent, commands::list_hidden, commands::terminate_agent, commands::check_update, commands::install_update, commands::set_auto_update, commands::ui_log
         ])
         .build(tauri::generate_context!())
         .expect("error while building codepets")
@@ -259,9 +264,55 @@ fn mirror(handle: &tauri::AppHandle, st: &Arc<App>, changes: Vec<Change>) {
             st.dismissed.lock().unwrap().remove(key);
         }
     }
+    mark_idle_hidden(st, &changes);
     let m = st.manifest.lock().unwrap().clone();
-    windows::manager::apply_changes(handle, &changes, m.as_ref(), &st.positions, &st.placement, &st.hidden);
+    windows::manager::apply_changes(handle, &changes, m.as_ref(), &st.positions, &st.placement, &st.hidden, &st.idle_hidden);
     notify_settings(handle, st);
+}
+
+/// True when this top-level agent has been idle for longer than the configured threshold.
+fn idle_too_long(st: &App, v: &state::store::AgentView) -> bool {
+    use windows::idle_hide::*;
+    let hours = st.config.lock().unwrap().hide_idle_after_hours;
+    if hours == 0 || v.parent.is_some() || v.visible != state::Visible::Idle { return false; }
+    let registry = v.pid.and_then(|p| registry_idle_since_ms(&focus::sessions_dir(), p));
+    too_idle(idle_secs(true, v.since_secs, registry, now_ms()), hours)
+}
+
+/// Before windows are created or updated: a new agent that is already idle too long starts hidden (no
+/// flash of old sprites at launch), and a hidden one that became active again is let back in.
+fn mark_idle_hidden(st: &App, changes: &[Change]) {
+    for ch in changes {
+        match ch {
+            Change::Added(v) if idle_too_long(st, v) => { st.idle_hidden.lock().unwrap().insert(v.key.clone()); }
+            Change::Updated(v) if v.visible != state::Visible::Idle => { st.idle_hidden.lock().unwrap().remove(&v.key); }
+            _ => {}
+        }
+    }
+}
+
+/// Every 30 s (and when the threshold changes): hide sprites that crossed the idle threshold, and bring
+/// back those that no longer do (threshold raised or turned off).
+pub fn refresh_idle_hidden(handle: &tauri::AppHandle, st: &Arc<App>) {
+    let views = st.store.lock().unwrap().views(Instant::now());
+    for v in views.iter().filter(|v| v.parent.is_none()) {
+        let too = idle_too_long(st, v);
+        let was = st.idle_hidden.lock().unwrap().contains(&v.key);
+        if too && !was {
+            st.idle_hidden.lock().unwrap().insert(v.key.clone());
+            st.wanderers.lock().unwrap().remove(&windows::manager::label_for(&v.key));
+            windows::manager::close_agent_windows(handle, &v.key, &st.placement);
+        } else if !too && was {
+            st.idle_hidden.lock().unwrap().remove(&v.key);
+            if windows::manager::is_hidden(&st.hidden, v) { continue; }
+            let Some(m) = st.manifest.lock().unwrap().clone() else { continue };
+            for c in views.iter().filter(|c| c.key == v.key || c.parent.as_deref() == Some(v.key.as_str())) {
+                if !windows::manager::is_hidden(&st.hidden, c) {
+                    windows::manager::reveal(handle, c, &m, &st.positions, &st.placement);
+                }
+            }
+        }
+    }
 }
 
 /// Once a second: let idle sprites stroll, and bring strolling ones home when they get busy.

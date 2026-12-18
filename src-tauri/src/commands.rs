@@ -21,6 +21,7 @@ pub struct Status {
     pub wander_after_secs: u32,
     pub show_name: bool,
     pub permission_wait_secs: u32,
+    pub hide_idle_after_hours: u32,
     pub version: &'static str,
     pub auto_update: bool,
     pub update: crate::updater::UpdateState,
@@ -201,7 +202,7 @@ pub fn status_of(app: &App) -> Status {
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).unwrap_or(serde_json::json!({}));
     Status { hooks_installed: installer::is_installed(&settings, &cfg.hook_url()),
              poll_error: app.poll_error.borrow().clone(), server_error: app.server_error.borrow().clone(),
-             pack_warning: app.pack_warning.borrow().clone(), hook_url: cfg.hook_url(), token: cfg.token.clone(), pack: cfg.pack, size: cfg.size, wander: cfg.wander, wander_after_secs: cfg.wander_after_secs, show_name: cfg.show_name, permission_wait_secs: cfg.permission_wait_secs, version: env!("CARGO_PKG_VERSION"), auto_update: cfg.auto_update, update: app.update.borrow().clone() }
+             pack_warning: app.pack_warning.borrow().clone(), hook_url: cfg.hook_url(), token: cfg.token.clone(), pack: cfg.pack, size: cfg.size, wander: cfg.wander, wander_after_secs: cfg.wander_after_secs, show_name: cfg.show_name, permission_wait_secs: cfg.permission_wait_secs, hide_idle_after_hours: cfg.hide_idle_after_hours, version: env!("CARGO_PKG_VERSION"), auto_update: cfg.auto_update, update: app.update.borrow().clone() }
 }
 
 /// Look for a newer release now (the Settings "Check now" button).
@@ -269,6 +270,14 @@ pub fn do_set_pack(handle: &AppHandle, app: &App, name: String) -> Result<(), St
 
 #[tauri::command]
 pub fn get_config(app: State<Arc<App>>) -> Config { app.config.lock().unwrap().clone() }
+
+/// How long a session may stay idle before its sprite hides (hours, 0 = never). Applied on the next check.
+#[tauri::command]
+pub fn set_hide_idle_after(handle: AppHandle, app: State<Arc<App>>, hours: u32) -> Result<(), String> {
+    { let mut cfg = app.config.lock().unwrap(); cfg.hide_idle_after_hours = hours; if let Err(e) = cfg.save(&config_path()) { log::warn!("cannot save config: {e}"); } }
+    crate::refresh_idle_hidden(&handle, &app);
+    Ok(())
+}
 
 /// Open the Settings window (from a sprite's right-click menu).
 #[tauri::command]

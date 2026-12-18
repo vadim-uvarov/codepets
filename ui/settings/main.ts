@@ -5,11 +5,12 @@ import type { AgentView, UpdateState } from "../shared/types";
 import { el } from "../shared/dom";
 import { agentRow, type AgentActions } from "./agents";
 import { updateRows, type UpdateActions } from "./updates";
+import { hideIdleChoices } from "./idle";
 
 interface Status {
   hooks_installed: boolean; poll_error: string | null; server_error: string | null; pack_warning: string | null;
   hook_url: string; token: string; pack: string; size: "small" | "normal" | "large"; wander: boolean; wander_after_secs: number;
-  show_name: boolean; permission_wait_secs: number; version: string;
+  show_name: boolean; permission_wait_secs: number; hide_idle_after_hours: number; version: string;
   auto_update: boolean; update: UpdateState;
 }
 
@@ -81,6 +82,9 @@ function render() {
   if (!PERMISSION_WAITS.some(([s]) => s === status.permission_wait_secs)) waitChoices.push([String(status.permission_wait_secs), `${status.permission_wait_secs} seconds`]);
   const waitSel = select("permission-wait", waitChoices, String(status.permission_wait_secs), (v) => void run("set_permission_wait", { secs: Number(v) }));
 
+  const idleSel = select("hide-idle", hideIdleChoices(status.hide_idle_after_hours), String(status.hide_idle_after_hours),
+    (v) => void run("set_hide_idle_after", { hours: Number(v) }));
+
   const showName = checkbox("show-name", status.show_name, (enabled) => void run("set_show_name", { enabled }));
   const wander = checkbox("wander", status.wander, () => saveWander());
   const wanderAfter = el("input", undefined, { type: "number", id: "wander-after", min: "5", max: "3600", step: "5", style: "width:5em" });
@@ -123,6 +127,7 @@ function render() {
       el("label", undefined, {}, showName, " Show session name"),
       el("label", undefined, {}, wander, " Wander when idle"),
       el("label", "Start wandering after ", {}, wanderAfter, " seconds idle"),
+      el("label", "Hide a session's sprite when idle for more than ", {}, idleSel),
       ...(status.pack_warning ? [el("p", `⚠ ${status.pack_warning}`, { class: "warn" })] : [])),
     section("Permissions",
       el("p", "When Claude Code asks for a permission, the sprite's bubble can answer it. If you don't answer in time, the terminal asks as usual.", { class: "muted" }),
