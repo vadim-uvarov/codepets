@@ -66,3 +66,42 @@ async fn permission_request_is_held_then_answered_or_released() {
     assert!(t0.elapsed() >= Duration::from_millis(350));
     assert!(!parked.is_parked("h:s"));
 }
+
+/// Runs the installed hook command the way Claude Code does: event JSON on stdin, answer on stdout.
+#[cfg(unix)]
+async fn run_hook_command(event: &str, url: &str, stdin: serde_json::Value) -> std::process::Output {
+    let cmd = codepets_lib::installer::hook_command(event, url, "tok");
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut child = std::process::Command::new("sh").arg("-c").arg(cmd)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+            .spawn().unwrap();
+        child.stdin.take().unwrap().write_all(stdin.to_string().as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    }).await.unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_command_hook_delivers_events_and_passes_the_permission_answer_back() {
+    let (tx, mut rx) = mpsc::channel(16);
+    let parked = Arc::new(Parked::default());
+    let addr = serve("127.0.0.1:0".parse().unwrap(), "h".into(), "tok".into(), tx, parked.clone(), Arc::new(Mutex::new(Duration::from_secs(5)))).await.unwrap();
+    let url = format!("http://{addr}/hook");
+
+    let out = run_hook_command("Stop", &url, serde_json::json!({"session_id":"s","hook_event_name":"Stop","cwd":"/x"})).await;
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let ev = rx.recv().await.unwrap();
+    assert!(matches!(ev.kind, EventKind::Hook(h) if h.event == "Stop"));
+
+    let p2 = parked.clone();
+    tokio::spawn(async move {
+        while !p2.is_parked("h:s") { tokio::time::sleep(Duration::from_millis(20)).await; }
+        p2.answer("h:s", codepets_lib::collector::hooks_server::Decision::Deny)
+    });
+    let body = serde_json::json!({"session_id":"s","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}});
+    let out = run_hook_command("PermissionRequest", &url, body).await;
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["hookSpecificOutput"]["decision"]["behavior"], "deny");
+}

@@ -14,22 +14,40 @@ impl std::error::Error for InstallError {}
 impl From<std::io::Error> for InstallError { fn from(e: std::io::Error) -> Self { InstallError::Io(e) } }
 impl From<serde_json::Error> for InstallError { fn from(e: serde_json::Error) -> Self { InstallError::Json(e) } }
 
-/// Seconds Claude Code waits for our server per event. PermissionRequest is held open so the user
+/// Seconds Claude Code waits for our hook per event. PermissionRequest is held open so the user
 /// can answer from the bubble; everything else must never slow Claude Code down.
 pub const PERMISSION_HOOK_TIMEOUT: u32 = 620;
-pub fn hook_timeout(event: &str) -> u32 { if event == "PermissionRequest" { PERMISSION_HOOK_TIMEOUT } else { 2 } }
+pub fn hook_timeout(event: &str) -> u32 { if event == "PermissionRequest" { PERMISSION_HOOK_TIMEOUT } else { 5 } }
+/// curl gives up a little before Claude Code would kill the hook, so the hook always exits on its own.
+fn curl_max_time(event: &str) -> u32 { if event == "PermissionRequest" { PERMISSION_HOOK_TIMEOUT - 5 } else { 2 } }
 
 pub fn hook_entry(url: &str, token: &str) -> Value { hook_entry_for("Stop", url, token) }
 
-pub fn hook_entry_for(event: &str, url: &str, token: &str) -> Value {
-    json!({ "hooks": [{ "type": "http", "url": url,
-        "headers": { "Authorization": format!("Bearer {token}") }, "timeout": hook_timeout(event) }] })
+/// A command hook that forwards the event JSON (stdin) to our server and prints its answer.
+/// Unlike an `http` hook it never fails: when CodePets is not running curl exits quietly and
+/// `|| true` keeps the exit code 0, so Claude Code shows no "hook failed" errors.
+/// `url` is built from a port number and `token` is hex, so single quotes are safe.
+pub fn hook_command(event: &str, url: &str, token: &str) -> String {
+    format!("curl -s --max-time {} -X POST -H 'Content-Type: application/json' -H 'Authorization: Bearer {token}' \
+             --data-binary @- '{url}' 2>/dev/null || true", curl_max_time(event))
 }
 
-fn group_has_url(group: &Value, url: &str) -> bool {
-    group.get("hooks").and_then(|h| h.as_array())
-        .is_some_and(|arr| arr.iter().any(|h| h.get("url").and_then(|u| u.as_str()) == Some(url)))
+pub fn hook_entry_for(event: &str, url: &str, token: &str) -> Value {
+    json!({ "hooks": [{ "type": "command", "command": hook_command(event, url, token), "timeout": hook_timeout(event) }] })
 }
+
+/// Ours: a command hook that posts to our URL, or an `http` hook to it written by an older version.
+fn hook_is_ours(h: &Value, url: &str) -> bool {
+    h.get("url").and_then(|u| u.as_str()) == Some(url)
+        || (h.get("type").and_then(|t| t.as_str()) == Some("command")
+            && h.get("command").and_then(|c| c.as_str()).is_some_and(|c| c.contains(&format!("'{url}'"))))
+}
+fn hook_is_current(h: &Value, url: &str) -> bool { hook_is_ours(h, url) && h.get("type").and_then(|t| t.as_str()) == Some("command") }
+
+fn group_has(group: &Value, pred: impl Fn(&Value) -> bool) -> bool {
+    group.get("hooks").and_then(|h| h.as_array()).is_some_and(|arr| arr.iter().any(pred))
+}
+fn group_has_url(group: &Value, url: &str) -> bool { group_has(group, |h| hook_is_ours(h, url)) }
 
 pub fn remove_hooks(settings: &mut Value, url: &str) {
     let Some(hooks) = settings.get_mut("hooks").and_then(|h| h.as_object_mut()) else { return };
@@ -79,11 +97,14 @@ pub fn is_installed(settings: &Value, url: &str) -> bool {
             groups.as_array().is_some_and(|arr| arr.iter().any(|g| group_has_url(g, url)))))
 }
 
-/// True when every event we register carries our hook; false for a config written by an older version.
+/// True when every event we register carries our current (command) hook and no legacy `http` one is
+/// left; false for a config written by an older version.
 pub fn is_up_to_date(settings: &Value, url: &str) -> bool {
     let Some(hooks) = settings.get("hooks").and_then(|h| h.as_object()) else { return false };
-    HOOK_EVENTS.iter().all(|ev| hooks.get(*ev).and_then(|g| g.as_array())
-        .is_some_and(|arr| arr.iter().any(|g| group_has_url(g, url))))
+    let legacy = hooks.values().any(|groups| groups.as_array().is_some_and(|arr|
+        arr.iter().any(|g| group_has(g, |h| hook_is_ours(h, url) && !hook_is_current(h, url)))));
+    !legacy && HOOK_EVENTS.iter().all(|ev| hooks.get(*ev).and_then(|g| g.as_array())
+        .is_some_and(|arr| arr.iter().any(|g| group_has(g, |h| hook_is_current(h, url)))))
 }
 
 /// Whether the hooks must be written again: the user wants them connected (or an older install is
@@ -183,11 +204,57 @@ mod tests {
         merge_hooks(&mut s, URL, "tok").unwrap();
         for ev in HOOK_EVENTS { assert_eq!(s["hooks"][ev].as_array().unwrap().len(), 1, "{ev}"); }
         assert_eq!(s["model"], "x");
-        assert_eq!(s["hooks"]["Stop"][0]["hooks"][0]["type"], "http");
-        assert_eq!(s["hooks"]["Stop"][0]["hooks"][0]["headers"]["Authorization"], "Bearer tok");
-        assert_eq!(s["hooks"]["Stop"][0]["hooks"][0]["timeout"], 2);
-        assert_eq!(s["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], PERMISSION_HOOK_TIMEOUT, "held for the bubble");
-        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 2);
+        let stop = &s["hooks"]["Stop"][0]["hooks"][0];
+        assert_eq!(stop["type"], "command", "a command hook stays silent when CodePets is not running");
+        let cmd = stop["command"].as_str().unwrap();
+        assert!(cmd.contains(URL) && cmd.contains("Authorization: Bearer tok"), "{cmd}");
+        assert!(cmd.ends_with("|| true"), "never fails the hook: {cmd}");
+        assert_eq!(stop["timeout"], 5);
+        assert!(cmd.contains("--max-time 2 "), "{cmd}");
+        let perm = &s["hooks"]["PermissionRequest"][0]["hooks"][0];
+        assert_eq!(perm["timeout"], PERMISSION_HOOK_TIMEOUT, "held for the bubble");
+        assert!(perm["command"].as_str().unwrap().contains(&format!("--max-time {} ", PERMISSION_HOOK_TIMEOUT - 5)));
+        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 5);
+    }
+
+    fn legacy_http_install() -> Value {
+        let mut s = json!({"hooks":{}});
+        for ev in HOOK_EVENTS {
+            s["hooks"][ev] = json!([{ "hooks": [{ "type": "http", "url": URL,
+                "headers": { "Authorization": "Bearer tok" }, "timeout": 2 }] }]);
+        }
+        s
+    }
+
+    #[test] fn a_legacy_http_install_is_ours_but_not_up_to_date() {
+        let s = legacy_http_install();
+        assert!(is_installed(&s, URL));
+        assert!(!is_up_to_date(&s, URL), "http hooks error in Claude Code when CodePets is closed");
+        assert!(needs_repair(true, Some(&s), URL));
+    }
+
+    #[test] fn merge_replaces_legacy_http_hooks_with_command_hooks() {
+        let mut s = legacy_http_install();
+        merge_hooks(&mut s, URL, "tok").unwrap();
+        for ev in HOOK_EVENTS {
+            let groups = s["hooks"][ev].as_array().unwrap();
+            assert_eq!(groups.len(), 1, "{ev}");
+            assert_eq!(groups[0]["hooks"][0]["type"], "command", "{ev}");
+        }
+        assert!(is_up_to_date(&s, URL));
+        remove_hooks(&mut s, URL);
+        assert!(!is_installed(&s, URL) && s["hooks"].as_object().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test] fn the_hook_command_exits_cleanly_and_silently_when_nothing_listens() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // freed again
+        let url = format!("http://127.0.0.1:{port}/hook");
+        let cmd = hook_command("Stop", &url, "tok");
+        let out = std::process::Command::new("sh").arg("-c").arg(&cmd)
+            .stdin(std::process::Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
     }
 
     #[test] fn merge_is_idempotent() {
@@ -201,7 +268,9 @@ mod tests {
         let mut s = json!({});
         merge_hooks(&mut s, URL, "old").unwrap();
         merge_hooks(&mut s, URL, "new").unwrap();
-        assert_eq!(s["hooks"]["Stop"][0]["hooks"][0]["headers"]["Authorization"], "Bearer new");
+        assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 1);
+        let cmd = s["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(cmd.contains("Bearer new") && !cmd.contains("Bearer old"), "{cmd}");
     }
 
     #[test] fn merge_keeps_foreign_entries_and_remove_only_touches_ours() {
