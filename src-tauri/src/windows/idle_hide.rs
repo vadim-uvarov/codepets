@@ -30,6 +30,16 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// What a sprite needs to tint itself: how long it has been idle (`None` while busy) and after how
+/// long it is fully "stale" (the hide threshold, or a week when hiding is off).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct IdleInfo { pub idle_secs: Option<u64>, pub stale_after_secs: u64 }
+
+pub fn idle_info(is_idle: bool, since_secs: u64, registry_idle_since_ms: Option<u64>, now_ms: u64, hide_after_hours: u32) -> IdleInfo {
+    let hours = if hide_after_hours == 0 { DEFAULT_HIDE_IDLE_AFTER_HOURS } else { hide_after_hours };
+    IdleInfo { idle_secs: idle_secs(is_idle, since_secs, registry_idle_since_ms, now_ms), stale_after_secs: hours as u64 * 3600 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,4 +72,11 @@ mod tests {
         assert_eq!(registry_idle_since_ms(d.path(), 104), None, "no file");
     }
     #[test] fn defaults_to_one_week() { assert_eq!(DEFAULT_HIDE_IDLE_AFTER_HOURS, 168); }
+
+    #[test] fn a_sprite_is_fully_stale_at_the_hide_threshold_or_after_a_week_when_hiding_is_off() {
+        let i = idle_info(true, 60, Some(NOW_MS - 3 * H * 1000), NOW_MS, 24);
+        assert_eq!(i, IdleInfo { idle_secs: Some(3 * H), stale_after_secs: 24 * H });
+        assert_eq!(idle_info(true, 60, None, NOW_MS, 0).stale_after_secs, 168 * H);
+        assert_eq!(idle_info(false, 60, Some(0), NOW_MS, 24).idle_secs, None, "busy: not idle at all");
+    }
 }

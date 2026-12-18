@@ -279,6 +279,16 @@ pub fn set_hide_idle_after(handle: AppHandle, app: State<Arc<App>>, hours: u32) 
     Ok(())
 }
 
+/// How stale a sprite is, for its red→blue tint. A subagent sprite reports its own state.
+#[tauri::command]
+pub fn idle_info(app: State<Arc<App>>, key: String) -> Result<crate::windows::idle_hide::IdleInfo, String> {
+    use crate::windows::idle_hide as ih;
+    let v = app.store.lock().unwrap().views(Instant::now()).into_iter().find(|v| v.key == key).ok_or("unknown session")?;
+    let hours = app.config.lock().unwrap().hide_idle_after_hours;
+    let registry = v.pid.and_then(|p| ih::registry_idle_since_ms(&crate::focus::sessions_dir(), p));
+    Ok(ih::idle_info(v.visible == crate::state::Visible::Idle, v.since_secs, registry, ih::now_ms(), hours))
+}
+
 /// Open the Settings window (from a sprite's right-click menu).
 #[tauri::command]
 pub fn open_settings(handle: AppHandle) { crate::tray::open_settings(&handle); }

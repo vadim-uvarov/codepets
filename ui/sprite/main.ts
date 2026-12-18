@@ -7,6 +7,7 @@ import type { AgentView, Manifest } from "../shared/types";
 import { Animator } from "./animator";
 import { isFocusClick, render as renderTip, type Decision } from "./tooltip";
 import { spriteMenuItems } from "./menu";
+import { staleness, tintColor } from "./staleness";
 
 const params = new URLSearchParams(location.search);
 const key = params.get("key") ?? "";
@@ -94,9 +95,31 @@ function setView(v: AgentView) {
   nameEl.textContent = v.name; nameEl.title = v.name;
   nameEl.classList.toggle("fade", v.visible === "gone");
   animator?.play(v.visible);
+  void refreshIdle();
   if (tipVisible) paintTip(v, 0);
   if (v.permission && !tipVisible && !mock) { autoOpened = true; void toggleBubble(); }
   else if (hadPermission && !v.permission && autoOpened && tipVisible) { autoOpened = false; void toggleBubble(); }
+}
+
+// Red→blue tint by how long the session has been idle. Rust knows the real idle time (it survives
+// restarts); between fetches it is extrapolated locally.
+interface IdleInfo { idle_secs: number | null; stale_after_secs: number }
+const WEEK_SECS = 7 * 24 * 3600;
+const TINT_ALPHA = 0.8;
+const mockIdle = params.get("idle");
+let idleInfo: IdleInfo | null = mockIdle !== null ? { idle_secs: Number(mockIdle), stale_after_secs: WEEK_SECS } : null;
+let idleAt = performance.now();
+async function refreshIdle() {
+  if (mock) return;
+  try { idleInfo = await invoke<IdleInfo>("idle_info", { key }); idleAt = performance.now(); }
+  catch (err) { console.warn("idle_info failed", err); }
+}
+if (!mock) window.setInterval(() => void refreshIdle(), 30_000);
+function currentTint(now: number): string {
+  const elapsed = (now - idleAt) / 1000;
+  const idle = idleInfo ? (idleInfo.idle_secs === null ? null : idleInfo.idle_secs + elapsed)
+                        : (view?.visible === "idle" ? view.since_secs + (now - viewAt) / 1000 : null);
+  return tintColor(staleness(idle, idleInfo?.stale_after_secs ?? WEEK_SECS));
 }
 
 let last = performance.now();
@@ -107,7 +130,16 @@ function frame(now: number) {
     const img = sheets.get(sheet);
     const [fw, fh] = manifest.frameSize;
     ctx.clearRect(0, 0, fw, fh);
-    if (img?.complete) ctx.drawImage(img, sx, sy, fw, fh, 0, 0, fw, fh);
+    if (img?.complete) {
+      ctx.drawImage(img, sx, sy, fw, fh, 0, 0, fw, fh);
+      // recolour: take hue and saturation from the tint, keep the sprite's own lightness (shading),
+      // then cut back to the sprite's shape (the blend also paints the transparent area)
+      ctx.globalCompositeOperation = "color"; ctx.globalAlpha = TINT_ALPHA;
+      ctx.fillStyle = currentTint(now); ctx.fillRect(0, 0, fw, fh);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "destination-in";
+      ctx.drawImage(img, sx, sy, fw, fh, 0, 0, fw, fh);
+      ctx.globalCompositeOperation = "source-over";
+    }
   }
   if (tipVisible && view && tipUpdate) tipUpdate(Math.floor((now - viewAt) / 1000));
   requestAnimationFrame(frame);
