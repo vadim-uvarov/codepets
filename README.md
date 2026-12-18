@@ -1,5 +1,7 @@
 # CodePets
 
+> **Fork of [kill4n/codepets](https://github.com/kill4n/codepets)** with: dismiss a sprite by right-clicking it (or **Dismiss** in its bubble), dismissed sprites stay away across restarts, and silent command hooks (no "hook failed" errors in Claude Code while CodePets is closed). Self-update checks this fork, not upstream.
+
 **A desktop pet for Claude Code.** Every Claude Code session you have open becomes a small animated sprite floating on your desktop, so you can tell at a glance which agent is working, which one is waiting for you, and which one is done, without switching windows.
 
 ![Several CodePets sprites on a desktop: working, needs input with a speech bubble, delegating to a subagent, a fox waiting for a peer, and an idle slime](docs/images/hero.png)
@@ -35,6 +37,7 @@ Prefer a fox? Packs are swappable from the menu, and you can draw your own.
 - **Instant updates** through Claude Code hooks, with a background poll as a safety net.
 - **Answer permissions from the sprite.** When Claude Code asks for a permission, the bubble shows the exact command and offers Allow / Deny / decide in the terminal.
 - **Double-click to focus** the terminal of that session (iTerm, Terminal, VS Code, Warp, Cursor, Ghostty).
+- **Dismiss a sprite** by right-clicking it, or click it and press **Dismiss**: the session keeps running, and the sprite stays away (across restarts too) until the session ends or you show it again in Settings.
 - **Drag anywhere.** Positions are remembered per session name; click for a speech bubble with the folder, state and elapsed time.
 - **Idle life.** Sprites that have been idle for a while take short strolls and come back home.
 - **Updates from inside the app.** CodePets checks for a new release shortly after launch and every few hours; when one exists the menu shows **Update to vX.Y.Z…** and Settings offers **Install and restart**. Downloads are verified against a signing key built into the app.
@@ -62,7 +65,7 @@ Requirements: Claude Code 2.1.224 or newer (`claude agents --json` must exist).
 ## Quick start
 
 1. Launch CodePets. It lives in the menu bar (tray); sprites appear for every running Claude Code session.
-2. Open the menu and choose **Connect to Claude Code**. This adds `http` hooks to `~/.claude/settings.json` (a backup is written first) so state changes reach CodePets instantly. Sessions started after that will report every event. If you connected with an older version, choose **Connect to Claude Code** again to also receive the compaction and API-error events.
+2. Open the menu and choose **Connect to Claude Code**. This adds command hooks (a quiet `curl` to CodePets) to `~/.claude/settings.json` (a backup is written first) so state changes reach CodePets instantly. Sessions started after that will report every event. If you connected with an older version, choose **Connect to Claude Code** again to also receive the compaction and API-error events.
 3. Send a prompt in any session and watch its sprite get to work.
 
 Everything else is in the same menu: pack, size, labels, wandering, how long a permission prompt is held for the bubble, launch at login, and the list of agents (click one to focus its terminal).
@@ -72,7 +75,7 @@ If CodePets reports that it cannot find `claude` (common when launched from the 
 ## How it works
 
 ```
-Claude Code ──http hooks──▶ CodePets server (127.0.0.1:7433, bearer token)
+Claude Code ──command hooks (curl)──▶ CodePets server (127.0.0.1:7433, bearer token)
 Claude Code ◀─poll every 2.5s── `claude agents --json --all`
                                     │
                             state machine per agent
