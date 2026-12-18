@@ -25,7 +25,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyMzQ4MEMwNDJCQzE0MTIKUldRU0ZMeEN3SUEwb2wza2VVbkdCWGRWUy9vVkJvaGFidlA4blFlaTkzMWNrTnNjaDFjK0llZWcK",
-      "endpoints": ["https://github.com/kill4n/codepets/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/vadim-uvarov/codepets/releases/latest/download/latest.json"]
     }
   }
 }
