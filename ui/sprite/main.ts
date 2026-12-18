@@ -157,28 +157,21 @@ for (const target of [canvas, nameEl] as HTMLElement[]) {
       if (!mock) getCurrentWindow().startDragging().catch((err) => console.warn("startDragging failed", err));
     }
   });
-  // A plain click toggles the bubble, but only after the double-click window has passed, so a
-  // double click (focus the terminal) does not open and close the bubble on the way.
-  let clickTimer: number | undefined;
-  target.addEventListener("mouseup", () => {
-    if (downAt) {
-      window.clearTimeout(clickTimer);
-      clickTimer = window.setTimeout(() => void toggleBubble(), 250);
-    }
+  // A plain click (no drag) jumps straight to the session's window; the bubble's details are in the
+  // right-click menu (and open by themselves for a permission prompt).
+  target.addEventListener("mouseup", (e) => {
+    if (downAt && e.button === 0) focusSession();
     downAt = null;
   });
   // right-click opens a small native menu (Dismiss, Settings) instead of the browser's context menu
-  target.addEventListener("contextmenu", (e) => { e.preventDefault(); window.clearTimeout(clickTimer); downAt = null; void showMenu(); });
-  target.addEventListener("dblclick", () => {
-    window.clearTimeout(clickTimer);
-    focusSession();
-  });
+  target.addEventListener("contextmenu", (e) => { e.preventDefault(); downAt = null; void showMenu(); });
 }
 
 async function showMenu() {
   if (mock) return;
   try {
     const items = spriteMenuItems({
+      details: () => { if (!tipVisible) void toggleBubble(); },
       dismiss,
       settings: () => { invoke("open_settings").catch((err) => console.warn("open_settings failed", err)); },
     });

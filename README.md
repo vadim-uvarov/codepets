@@ -36,9 +36,9 @@ Prefer a fox? Packs are swappable from the menu, and you can draw your own.
 - **One sprite per session**, discovered automatically; subagents appear as half-size sprites hugging their parent.
 - **Instant updates** through Claude Code hooks, with a background poll as a safety net.
 - **Answer permissions from the sprite.** When Claude Code asks for a permission, the bubble shows the exact command and offers Allow / Deny / decide in the terminal.
-- **Double-click to focus** the terminal of that session (iTerm, Terminal, VS Code, Warp, Cursor, Ghostty).
+- **Click to focus** the window of that session: the exact Terminal or iTerm2 tab, otherwise the app (VS Code, Warp, Cursor, Ghostty, Claude desktop). Right-click for **Show details**, **Dismiss** and **Settings…**.
 - **Dismiss a sprite** from its right-click menu (which also opens **Settings…**), or click it and press **Dismiss**: the session keeps running, and the sprite stays away (across restarts too) until the session ends or you show it again in Settings.
-- **Drag anywhere.** Positions are remembered per session name; click for a speech bubble with the folder, state and elapsed time.
+- **Drag anywhere.** Positions are remembered per session name; **Show details** (right-click) opens a speech bubble with the folder, state and elapsed time.
 - **Idle life.** Sprites that have been idle for a while take short strolls and come back home.
 - **Updates from inside the app.** CodePets checks for a new release shortly after launch and every few hours; when one exists the menu shows **Update to vX.Y.Z…** and Settings offers **Install and restart**. Downloads are verified against a signing key built into the app.
 - **Menu-bar settings** and a **Settings window**: pack, size, session name labels, wandering, permission handling, launch at login.
