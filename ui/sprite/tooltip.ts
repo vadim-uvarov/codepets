@@ -73,3 +73,9 @@ export function render(el: HTMLElement, v: AgentView, sinceOffset: number, onDec
   }
   return update;
 }
+/// A click inside the bubble jumps to the session's window, except on its buttons (they decide or
+/// dismiss) and on the command preview (it scrolls and can be selected).
+export function isFocusClick(target: Element | null, root: Element): boolean {
+  if (!target || !root.contains(target)) return false;
+  return !target.closest("button, code");
+}

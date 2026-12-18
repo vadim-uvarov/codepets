@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fmtSince, render, shortCwd } from "./tooltip";
+import { fmtSince, isFocusClick, render, shortCwd } from "./tooltip";
 import type { AgentView } from "../shared/types";
 
 const view = (over: Partial<AgentView> = {}): AgentView => ({
@@ -118,5 +118,19 @@ describe("dismiss", () => {
     el.addEventListener("mousedown", outer);
     el.querySelector("button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(outer).not.toHaveBeenCalled();
+  });
+});
+
+describe("bubble clicks", () => {
+  it("a click on the bubble's text goes to the session's window", () => {
+    render(el, view(), 0, vi.fn(), vi.fn());
+    expect(isFocusClick(el.querySelector("b"), el)).toBe(true);
+    expect(isFocusClick(el, el)).toBe(true);
+  });
+  it("buttons and the command preview keep their own meaning", () => {
+    render(el, view({ visible: "needs_input", permission: ["Bash", "ls"] }), 0, vi.fn());
+    expect(isFocusClick(el.querySelector("button"), el)).toBe(false);
+    expect(isFocusClick(el.querySelector("code"), el)).toBe(false);
+    expect(isFocusClick(null, el)).toBe(false);
   });
 });

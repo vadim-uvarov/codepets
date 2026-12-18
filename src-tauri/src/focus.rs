@@ -2,8 +2,9 @@
 //!
 //! The session registry gives us the `claude` process pid. We walk up the process tree until we
 //! reach the GUI application that owns it (iTerm, Terminal, VS Code, Warp, Cursor, Ghostty, ...)
-//! and activate that application. No Apple Events / Automation permission is needed on macOS
-//! because we use `open` on the `.app` bundle path.
+//! and activate that application with `open` on its `.app` bundle path. For Terminal and iTerm2 we
+//! first try to select the exact window and tab by the session's tty with AppleScript; that needs
+//! the Automation permission (macOS asks once per terminal app), and without it we fall back to `open`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -22,14 +23,65 @@ pub fn bundle_from_comm(comm: &str) -> Option<PathBuf> {
 }
 
 /// Walk ancestors of `pid` using `lookup(pid) -> (ppid, comm)` and return the first `.app` bundle.
+/// The session process itself is skipped: Claude desktop runs the CLI from inside a `claude.app`
+/// bundle, and opening that would start a new CLI instead of showing the desktop app.
 pub fn find_bundle<F: FnMut(u32) -> Option<(u32, String)>>(mut pid: u32, mut lookup: F) -> Option<PathBuf> {
-    for _ in 0..32 {
+    for i in 0..32 {
         let (ppid, comm) = lookup(pid)?;
-        if let Some(b) = bundle_from_comm(&comm) { return Some(b); }
+        if i > 0 { if let Some(b) = bundle_from_comm(&comm) { return Some(b); } }
         if ppid <= 1 || ppid == pid { return None; }
         pid = ppid;
     }
     None
+}
+
+fn plain_tty_name(name: &str) -> bool {
+    name.strip_prefix("tty").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// `ps -o tty=` output (`ttys032`) → `/dev/ttys032`; `None` when the process has no terminal (`??`).
+pub fn tty_path(ps_tty: &str) -> Option<String> {
+    let t = ps_tty.trim();
+    plain_tty_name(t).then(|| format!("/dev/{t}"))
+}
+
+/// AppleScript that brings the Terminal / iTerm2 window and tab owning `tty` to the front and prints
+/// `ok`, or `None` for other apps. `tty` is checked to be a plain device path before it goes in.
+pub fn tab_script(bundle: &std::path::Path, tty: &str) -> Option<String> {
+    if !tty.strip_prefix("/dev/").is_some_and(plain_tty_name) { return None; }
+    match bundle.file_name()?.to_str()? {
+        "Terminal.app" => Some(format!(r#"tell application id "com.apple.Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is "{tty}" then
+        set miniaturized of w to false
+        set selected tab of w to t
+        set index of w to 1
+        activate
+        return "ok"
+      end if
+    end repeat
+  end repeat
+end tell
+return "missing""#)),
+        "iTerm.app" | "iTerm2.app" => Some(format!(r#"tell application id "com.googlecode.iterm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        if tty of s is "{tty}" then
+          select w
+          select t
+          select s
+          activate
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell
+return "missing""#)),
+        _ => None,
+    }
 }
 
 /// Claude Code's session registry directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`, then `sessions/`).
@@ -56,11 +108,29 @@ pub fn parked_client_pid(dir: &std::path::Path, job_id: &str) -> Option<u32> {
     None
 }
 
-/// Resolve the terminal app for a session: walk from its own pid, else from its parked client's pid.
-pub fn terminal_bundle(pid: Option<u32>, job_id: Option<&str>, sessions: &std::path::Path) -> Option<PathBuf> {
-    if let Some(b) = pid.and_then(|p| find_bundle(p, ps_lookup)) { return Some(b); }
+/// Resolve the terminal app for a session, and the pid that lives in it: walk from its own pid,
+/// else from its parked client's pid.
+pub fn terminal_target(pid: Option<u32>, job_id: Option<&str>, sessions: &std::path::Path) -> Option<(PathBuf, u32)> {
+    if let Some(p) = pid { if let Some(b) = find_bundle(p, ps_lookup) { return Some((b, p)); } }
     let client = job_id.and_then(|j| parked_client_pid(sessions, j))?;
-    find_bundle(client, ps_lookup)
+    find_bundle(client, ps_lookup).map(|b| (b, client))
+}
+
+fn ps_tty(pid: u32) -> Option<String> {
+    let out = Command::new("ps").args(["-o", "tty=", "-p", &pid.to_string()]).output().ok()?;
+    if !out.status.success() { return None; }
+    tty_path(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Select the session's own window and tab; false when the app has no script, the Automation
+/// permission was refused, or the tab is gone.
+fn focus_tab(bundle: &std::path::Path, pid: u32) -> bool {
+    let Some(script) = ps_tty(pid).and_then(|t| tab_script(bundle, &t)) else { return false };
+    match Command::new("osascript").arg("-e").arg(&script).output() {
+        Ok(out) if String::from_utf8_lossy(&out.stdout).trim() == "ok" => true,
+        Ok(out) => { log::info!("tab focus fell back to app activation: {}", String::from_utf8_lossy(&out.stderr).trim()); false }
+        Err(e) => { log::warn!("cannot run osascript: {e}"); false }
+    }
 }
 
 fn ps_lookup(pid: u32) -> Option<(u32, String)> {
@@ -73,7 +143,8 @@ fn ps_lookup(pid: u32) -> Option<(u32, String)> {
 pub fn focus_session(pid: Option<u32>, job_id: Option<&str>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let bundle = terminal_bundle(pid, job_id, &sessions_dir()).ok_or("terminal app not found")?;
+        let (bundle, host_pid) = terminal_target(pid, job_id, &sessions_dir()).ok_or("terminal app not found")?;
+        if focus_tab(&bundle, host_pid) { return Ok(()); }
         let st = Command::new("open").arg(&bundle).status().map_err(|e| e.to_string())?;
         return if st.success() { Ok(()) } else { Err(format!("open {} failed", bundle.display())) };
     }
@@ -104,6 +175,7 @@ pub fn focus_session(pid: Option<u32>, job_id: Option<&str>) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test] fn parses_ps_lines_with_spaces_in_comm() {
         assert_eq!(parse_ps_line("55880 /Applications/iTerm.app/Contents/MacOS/iTerm2\n"),
@@ -142,6 +214,33 @@ mod tests {
         assert_eq!(parked_client_pid(d.path(), "7b09e06b"), Some(64361));
         assert_eq!(parked_client_pid(d.path(), "nope"), None);
         assert_eq!(parked_client_pid(&d.path().join("missing"), "7b09e06b"), None);
+    }
+
+    #[test] fn the_session_process_itself_is_never_the_host_app() {
+        // Claude desktop runs the CLI from inside a `claude.app` bundle; the host is its parent, Claude.app
+        let tree = |pid: u32| match pid {
+            73670 => Some((73669, "/Users/me/Library/Application Support/Claude/claude-code/2.1/x/claude.app/Contents/MacOS/claude".to_string())),
+            73669 => Some((1, "/Applications/Claude.app/Contents/MacOS/Claude".to_string())),
+            _ => None,
+        };
+        assert_eq!(find_bundle(73670, tree), Some(PathBuf::from("/Applications/Claude.app")));
+    }
+
+    #[test] fn a_tty_from_ps_becomes_a_device_path() {
+        assert_eq!(tty_path("ttys032\n"), Some("/dev/ttys032".into()));
+        assert_eq!(tty_path(" ?? "), None, "no controlling terminal");
+        assert_eq!(tty_path(""), None);
+        assert_eq!(tty_path("ttys0; rm -rf /"), None, "only plain tty names reach a script");
+    }
+
+    #[test] fn terminal_and_iterm_get_a_script_that_selects_the_tab_with_that_tty() {
+        let t = tab_script(Path::new("/System/Applications/Utilities/Terminal.app"), "/dev/ttys032").unwrap();
+        assert!(t.contains("tell application id \"com.apple.Terminal\"") && t.contains("\"/dev/ttys032\""), "{t}");
+        assert!(t.contains("set selected tab of w to t") && t.contains("set index of w to 1"), "{t}");
+        let i = tab_script(Path::new("/Applications/iTerm.app"), "/dev/ttys010").unwrap();
+        assert!(i.contains("tell application id \"com.googlecode.iterm2\"") && i.contains("\"/dev/ttys010\"") && i.contains("select s"), "{i}");
+        assert_eq!(tab_script(Path::new("/Applications/Ghostty.app"), "/dev/ttys001"), None, "other apps are only activated");
+        assert_eq!(tab_script(Path::new("/Applications/iTerm.app"), "/dev/x\" & quit"), None, "never a crafted tty");
     }
 
     #[test] fn gives_up_at_init_or_unknown_pid() {

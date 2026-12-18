@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AgentView, Manifest } from "../shared/types";
 import { Animator } from "./animator";
-import { render as renderTip, type Decision } from "./tooltip";
+import { isFocusClick, render as renderTip, type Decision } from "./tooltip";
 
 const params = new URLSearchParams(location.search);
 const key = params.get("key") ?? "";
@@ -137,10 +137,22 @@ for (const target of [canvas, nameEl] as HTMLElement[]) {
   target.addEventListener("contextmenu", (e) => { e.preventDefault(); window.clearTimeout(clickTimer); downAt = null; dismiss(); });
   target.addEventListener("dblclick", () => {
     window.clearTimeout(clickTimer);
-    if (mock) return;
-    invoke("focus_terminal", { key }).catch((err) => console.warn("focus_terminal failed", err));
+    focusSession();
   });
 }
+
+function focusSession() {
+  if (mock) return;
+  invoke("focus_terminal", { key }).catch((err) => { console.warn("focus_terminal failed", err); uiLog(`focus_terminal failed: ${err}`); });
+}
+
+// a click on the open bubble jumps to the session's terminal tab (or app) and closes the bubble
+tip.addEventListener("mousedown", (e) => e.stopPropagation());
+tip.addEventListener("click", (e) => {
+  if (!tipVisible || !isFocusClick(e.target as Element | null, tip)) return;
+  focusSession();
+  if (!view?.permission) void toggleBubble();
+});
 
 // The window is only as big as the sprite while the bubble is closed; ask Rust to grow it before
 // showing the bubble, and shrink it after hiding, so the bubble is never clipped.
