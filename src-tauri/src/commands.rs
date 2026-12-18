@@ -270,12 +270,13 @@ pub fn do_set_pack(handle: &AppHandle, app: &App, name: String) -> Result<(), St
 #[tauri::command]
 pub fn get_config(app: State<Arc<App>>) -> Config { app.config.lock().unwrap().clone() }
 
-/// Hide an agent's sprite (and its subagents') without touching the session. It stays hidden until
-/// shown again or until the agent ends.
+/// Hide an agent's sprite (and its subagents') without touching the session. It stays hidden, across
+/// restarts too, until shown again or until the agent ends.
 #[tauri::command]
 pub fn hide_agent(handle: AppHandle, app: State<Arc<App>>, key: String) -> Result<(), String> {
     if !app.store.lock().unwrap().views(Instant::now()).iter().any(|v| v.key == key) { return Err("unknown session".into()); }
     app.hidden.lock().unwrap().insert(key.clone());
+    app.dismissed.lock().unwrap().add(&key, crate::windows::dismissed::now_secs());
     app.wanderers.lock().unwrap().remove(&label_for(&key));
     crate::windows::manager::close_agent_windows(&handle, &key, &app.placement);
     Ok(())
@@ -285,6 +286,7 @@ pub fn hide_agent(handle: AppHandle, app: State<Arc<App>>, key: String) -> Resul
 #[tauri::command(async)]
 pub fn show_agent(handle: AppHandle, app: State<Arc<App>>, key: String) -> Result<(), String> {
     app.hidden.lock().unwrap().remove(&key);
+    app.dismissed.lock().unwrap().remove(&key);
     let Some(m) = app.manifest.lock().unwrap().clone() else { return Ok(()) };
     let views = app.store.lock().unwrap().views(Instant::now());
     // the agent first, so its children can hug it

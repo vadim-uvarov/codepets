@@ -22,7 +22,18 @@ export type Decision = "allow" | "deny" | "terminal";
 
 /// Builds the bubble once and returns an updater for the elapsed time, so the DOM (and its buttons)
 /// is not rebuilt every frame: a button replaced between mousedown and mouseup never gets its click.
-export function render(el: HTMLElement, v: AgentView, sinceOffset: number, onDecide?: (d: Decision) => void): (sinceOffset: number) => void {
+/// A bubble button whose presses stay inside the bubble: they must not start a drag of the sprite.
+function bubbleButton(label: string, cls: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.textContent = label; b.className = cls; b.type = "button";
+  b.addEventListener("mousedown", (e) => { e.stopPropagation(); (window as any).__codepetsLog?.("mousedown " + label); });
+  b.addEventListener("mouseup", (e) => e.stopPropagation());
+  b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+  return b;
+}
+
+export function render(el: HTMLElement, v: AgentView, sinceOffset: number, onDecide?: (d: Decision) => void,
+                       onDismiss?: () => void): (sinceOffset: number) => void {
   const detail = (v.visible === "needs_input" || v.visible === "error") && v.waiting_for ? ` (${v.waiting_for})`
                : v.visible === "waiting_peer" && v.peer ? ` → ${v.peer}` : "";
   const b = document.createElement("b");
@@ -50,16 +61,15 @@ export function render(el: HTMLElement, v: AgentView, sinceOffset: number, onDec
     const choices = truncated
       ? ([["Deny", "deny", "bad"], ["In the terminal", "terminal", ""]] as const)
       : ([["Allow", "allow", "ok"], ["Deny", "deny", "bad"], ["In the terminal", "terminal", ""]] as const);
-    for (const [label, d, cls] of choices) {
-      const b = document.createElement("button");
-      b.textContent = label; b.className = cls; b.type = "button";
-      b.addEventListener("mousedown", (e) => { e.stopPropagation(); (window as any).__codepetsLog?.("mousedown " + d); });
-      b.addEventListener("mouseup", (e) => e.stopPropagation());
-      b.addEventListener("click", (e) => { e.stopPropagation(); onDecide(d); });
-      actions.append(b);
-    }
+    for (const [label, d, cls] of choices) actions.append(bubbleButton(label, cls, () => onDecide(d)));
     ask.append(what, actions);
     el.append(ask);
+  } else if (!v.permission && onDismiss) {
+    // a pending permission is answered first; otherwise the sprite can be sent away
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(bubbleButton("Dismiss", "", onDismiss));
+    el.append(actions);
   }
   return update;
 }

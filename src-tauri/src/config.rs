@@ -95,6 +95,7 @@ pub fn config_dir() -> PathBuf {
 }
 pub fn config_path() -> PathBuf { config_dir().join("config.json") }
 pub fn positions_path() -> PathBuf { config_dir().join("positions.json") }
+pub fn dismissed_path() -> PathBuf { config_dir().join("dismissed.json") }
 
 #[cfg(test)]
 mod tests {

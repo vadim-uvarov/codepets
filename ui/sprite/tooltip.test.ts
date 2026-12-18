@@ -96,3 +96,27 @@ describe("compacting and error states", () => {
   });
 });
 
+
+describe("dismiss", () => {
+  it("offers Dismiss for a sprite that is not waiting on a permission, and reports the click", () => {
+    const onDismiss = vi.fn();
+    render(el, view({ visible: "idle" }), 0, vi.fn(), onDismiss);
+    const buttons = [...el.querySelectorAll("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Dismiss"]);
+    buttons[0].click();
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it("asks for the permission decision first instead of offering Dismiss", () => {
+    render(el, view({ visible: "needs_input", permission: ["Bash", "ls"] }), 0, vi.fn(), vi.fn());
+    expect([...el.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Allow", "Deny", "In the terminal"]);
+  });
+
+  it("keeps the Dismiss press inside the bubble so it does not start a drag", () => {
+    render(el, view(), 0, undefined, vi.fn());
+    const outer = vi.fn();
+    el.addEventListener("mousedown", outer);
+    el.querySelector("button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(outer).not.toHaveBeenCalled();
+  });
+});

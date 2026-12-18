@@ -32,6 +32,8 @@ pub struct App {
     pub placement: Mutex<Placement>,
     /// agents whose sprite the user hid (keys); cleared when the agent goes away
     pub hidden: Mutex<std::collections::HashSet<String>>,
+    /// the same set on disk, so dismissed sprites stay away after a restart
+    pub dismissed: Mutex<windows::dismissed::Dismissed>,
     pub wanderers: Mutex<windows::wander::Wanderers>,
     /// permission prompts held for the bubble, and how long to hold them
     pub parked: Arc<collector::hooks_server::Parked>,
@@ -126,11 +128,12 @@ pub fn run() {
             let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
             let (err_tx, err_rx) = watch::channel(None);
 
+            let dismissed = windows::dismissed::Dismissed::load(config::dismissed_path(), windows::dismissed::now_secs());
             let state = Arc::new(App {
                 config: Mutex::new(cfg.clone()), store: Mutex::new(Store::new()),
                 positions: Mutex::new(Positions::load(positions_path())),
                 placement: Mutex::new(Placement::default()),
-                hidden: Mutex::new(Default::default()),
+                hidden: Mutex::new(dismissed.keys()), dismissed: Mutex::new(dismissed),
                 wanderers: Mutex::new(windows::wander::Wanderers::default()),
                 parked: Arc::new(collector::hooks_server::Parked::default()),
                 permission_wait: Arc::new(Mutex::new(Duration::from_secs(cfg.permission_wait_secs as u64))),
@@ -251,7 +254,10 @@ fn mirror(handle: &tauri::AppHandle, st: &Arc<App>, changes: Vec<Change>) {
     if changes.is_empty() { return; }
     tray::refresh_menu(handle, st);
     for ch in &changes {
-        if let Change::Removed(key) = ch { st.wanderers.lock().unwrap().remove(&windows::manager::label_for(key)); }
+        if let Change::Removed(key) = ch {
+            st.wanderers.lock().unwrap().remove(&windows::manager::label_for(key));
+            st.dismissed.lock().unwrap().remove(key);
+        }
     }
     let m = st.manifest.lock().unwrap().clone();
     windows::manager::apply_changes(handle, &changes, m.as_ref(), &st.positions, &st.placement, &st.hidden);

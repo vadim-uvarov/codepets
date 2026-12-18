@@ -76,8 +76,15 @@ function decide(d: Decision) {
     .then(() => uiLog(`answer_permission ${d} ok`))
     .catch((err) => { console.warn("answer_permission failed", err); uiLog(`answer_permission failed: ${err}`); });
 }
+// Send this sprite away (the session keeps running). Rust closes the window; it stays away across
+// restarts until the session ends or it is shown again from the Settings window.
+function dismiss() {
+  uiLog("dismiss");
+  if (!view || mock) return;
+  invoke("hide_agent", { key: view.key }).catch((err) => { console.warn("hide_agent failed", err); uiLog(`hide_agent failed: ${err}`); });
+}
 let tipUpdate: ((since: number) => void) | null = null;
-function paintTip(v: AgentView, since: number) { tipUpdate = renderTip(tip, v, since, decide); }
+function paintTip(v: AgentView, since: number) { tipUpdate = renderTip(tip, v, since, decide, dismiss); }
 
 function setView(v: AgentView) {
   const hadPermission = !!view?.permission;
@@ -126,6 +133,8 @@ for (const target of [canvas, nameEl] as HTMLElement[]) {
     }
     downAt = null;
   });
+  // right-click dismisses right away (no browser context menu on a sprite)
+  target.addEventListener("contextmenu", (e) => { e.preventDefault(); window.clearTimeout(clickTimer); downAt = null; dismiss(); });
   target.addEventListener("dblclick", () => {
     window.clearTimeout(clickTimer);
     if (mock) return;
