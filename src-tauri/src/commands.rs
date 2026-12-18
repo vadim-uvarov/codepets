@@ -270,6 +270,10 @@ pub fn do_set_pack(handle: &AppHandle, app: &App, name: String) -> Result<(), St
 #[tauri::command]
 pub fn get_config(app: State<Arc<App>>) -> Config { app.config.lock().unwrap().clone() }
 
+/// Open the Settings window (from a sprite's right-click menu).
+#[tauri::command]
+pub fn open_settings(handle: AppHandle) { crate::tray::open_settings(&handle); }
+
 /// Hide an agent's sprite (and its subagents') without touching the session. It stays hidden, across
 /// restarts too, until shown again or until the agent ends.
 #[tauri::command]

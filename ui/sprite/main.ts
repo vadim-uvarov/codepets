@@ -2,9 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Menu } from "@tauri-apps/api/menu";
 import type { AgentView, Manifest } from "../shared/types";
 import { Animator } from "./animator";
 import { isFocusClick, render as renderTip, type Decision } from "./tooltip";
+import { spriteMenuItems } from "./menu";
 
 const params = new URLSearchParams(location.search);
 const key = params.get("key") ?? "";
@@ -133,12 +135,24 @@ for (const target of [canvas, nameEl] as HTMLElement[]) {
     }
     downAt = null;
   });
-  // right-click dismisses right away (no browser context menu on a sprite)
-  target.addEventListener("contextmenu", (e) => { e.preventDefault(); window.clearTimeout(clickTimer); downAt = null; dismiss(); });
+  // right-click opens a small native menu (Dismiss, Settings) instead of the browser's context menu
+  target.addEventListener("contextmenu", (e) => { e.preventDefault(); window.clearTimeout(clickTimer); downAt = null; void showMenu(); });
   target.addEventListener("dblclick", () => {
     window.clearTimeout(clickTimer);
     focusSession();
   });
+}
+
+async function showMenu() {
+  if (mock) return;
+  try {
+    const items = spriteMenuItems({
+      dismiss,
+      settings: () => { invoke("open_settings").catch((err) => console.warn("open_settings failed", err)); },
+    });
+    const menu = await Menu.new({ items });
+    await menu.popup();
+  } catch (err) { console.warn("sprite menu failed", err); uiLog(`sprite menu failed: ${err}`); }
 }
 
 function focusSession() {
